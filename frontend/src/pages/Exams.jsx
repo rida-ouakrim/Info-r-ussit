@@ -40,7 +40,7 @@ const Exams = () => {
   const activeYears = YEAR_MAP[selectedDomainFilter] || [2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018];
 
   useEffect(() => {
-    if (!isStateConcours && selectedDomainFilter && !activeYears.includes(selectedYear)) {
+    if (!isStateConcours && selectedDomainFilter && selectedYear !== 'MIX' && !activeYears.includes(selectedYear)) {
       setSelectedYear(activeYears[0] || 2025);
     }
   }, [selectedDomainFilter, activeYears, selectedYear, isStateConcours]);
@@ -68,6 +68,8 @@ const Exams = () => {
   const [quizScore, setQuizScore] = useState(0);
   const [examSubmitted, setExamSubmitted] = useState(false);
   const [currentSessionId, setCurrentSessionId] = useState(null);
+  const [timeLeftSeconds, setTimeLeftSeconds] = useState(0);
+  const [reviewFilter, setReviewFilter] = useState('all'); // 'all', 'wrong', 'correct', 'blank'
 
   // User identification key for strictly isolated highlights, notes & progress
   const userKey = user?.id ? `u_${user.id}` : (user?.email ? `u_${user.email.replace(/[^a-zA-Z0-9]/g, '_')}` : 'u_guest');
@@ -465,7 +467,8 @@ const Exams = () => {
 
   const checkSavedSession = async (year) => {
     try {
-      const res = await API.get(`exams/session/${year}/`);
+      const apiYear = year === 'MIX' ? 9999 : year;
+      const res = await API.get(`exams/session/${apiYear}/`);
       if (res.data && !res.data.exam_submitted) {
         setSavedSession(res.data);
       } else {
@@ -476,17 +479,31 @@ const Exams = () => {
     }
   };
 
+  const isOptionMatch = (q, chosenOpt) => {
+    if (!q || !chosenOpt) return false;
+    const correctRaw = q.correct_option || '';
+    const validCorrectKeys = correctRaw.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+    if (validCorrectKeys.includes(chosenOpt.toUpperCase())) return true;
+    const chosenText = (q[`option_${chosenOpt.toLowerCase()}`] || '').trim().toLowerCase();
+    if (!chosenText) return false;
+    const correctTexts = validCorrectKeys.map(k => (q[`option_${k.toLowerCase()}`] || '').trim().toLowerCase()).filter(Boolean);
+    return correctTexts.includes(chosenText);
+  };
+
   const startExam = async (resume = false, sessionToResume = null) => {
     setLoading(true);
     try {
       const targetSession = sessionToResume || (resume ? savedSession : null);
-      const targetYear = targetSession ? targetSession.exam_year : selectedYear;
+      const targetYear = targetSession ? (targetSession.exam_year === 9999 ? 'MIX' : targetSession.exam_year) : selectedYear;
+      const isMix = targetYear === 'MIX';
 
       const cacheKey = `${targetYear}_${selectedDomainFilter}_${selectedLangFilter}`;
-      let filteredQuestions = examQuestionsCache.get(cacheKey) || null;
+      let filteredQuestions = (!isMix ? examQuestionsCache.get(cacheKey) : null) || null;
 
       if (!filteredQuestions) {
-        let queryUrl = `questions/?year=${targetYear}&source_type=past_exam`;
+        let queryUrl = isMix
+          ? `questions/?source_type=past_exam`
+          : `questions/?year=${targetYear}&source_type=past_exam`;
         if (selectedDomainFilter !== 'ALL') {
           queryUrl += `&domain=${selectedDomainFilter}`;
         }
@@ -528,16 +545,18 @@ const Exams = () => {
         }
 
         if (filteredQuestions.length === 0) {
-          alert(`Aucune question disponible pour l'année ${targetYear} avec ce filtre.`);
+          alert(`Aucune question disponible pour ${isMix ? 'ce mélange' : "l'année " + targetYear} avec ce filtre.`);
           setLoading(false);
           return;
         }
 
-        // Deduplicate questions by question_number & question_text
+        // Deduplicate questions by question_text (and question_number for single year)
         const uniqueList = [];
         const seenKey = new Set();
         for (const q of filteredQuestions) {
-          const key = `${q.question_number || ''}_${(q.question_text || '').trim().slice(0, 30)}`;
+          const key = isMix
+            ? (q.question_text || '').trim().slice(0, 60)
+            : `${q.question_number || ''}_${(q.question_text || '').trim().slice(0, 30)}`;
           if (!seenKey.has(key)) {
             seenKey.add(key);
             uniqueList.push(q);
@@ -545,20 +564,30 @@ const Exams = () => {
         }
         filteredQuestions = uniqueList;
 
-        // Natural numerical sort by question_number (Q61, Q62... Q120)
-        filteredQuestions.sort((a, b) => {
-          const numA = parseInt((a.question_number || '').replace(/\D/g, ''), 10) || 0;
-          const numB = parseInt((b.question_number || '').replace(/\D/g, ''), 10) || 0;
-          return numA - numB;
-        });
-
-        examQuestionsCache.set(cacheKey, filteredQuestions);
+        if (isMix) {
+          // Fisher-Yates shuffle across all years for realistic Mock Exam
+          for (let i = filteredQuestions.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [filteredQuestions[i], filteredQuestions[j]] = [filteredQuestions[j], filteredQuestions[i]];
+          }
+          const officialLimit = selectedDomainFilter === 'SPECIALITE' ? 80 : 60;
+          filteredQuestions = filteredQuestions.slice(0, officialLimit);
+        } else {
+          // Natural numerical sort by question_number (Q61, Q62... Q120)
+          filteredQuestions.sort((a, b) => {
+            const numA = parseInt((a.question_number || '').replace(/\D/g, ''), 10) || 0;
+            const numB = parseInt((b.question_number || '').replace(/\D/g, ''), 10) || 0;
+            return numA - numB;
+          });
+          examQuestionsCache.set(cacheKey, filteredQuestions);
+        }
       }
 
       setQuestions(filteredQuestions);
+      setReviewFilter('all');
 
       if (targetSession) {
-        setSelectedYear(targetSession.exam_year);
+        setSelectedYear(targetSession.exam_year === 9999 ? 'MIX' : targetSession.exam_year);
         setCurrentSessionId(targetSession.id);
         setCurrentIndex(targetSession.current_index || 0);
         setQuizAttempts(targetSession.quiz_attempts_json || {});
@@ -573,6 +602,11 @@ const Exams = () => {
         setExamSubmitted(false);
       }
 
+      if (mode === 'Examen') {
+        const duration = selectedDomainFilter === 'SPECIALITE' ? 120 * 60 : 90 * 60;
+        setTimeLeftSeconds(duration);
+      }
+
       setQuizActive(true);
     } catch (err) {
       console.error(err);
@@ -581,14 +615,15 @@ const Exams = () => {
     }
   };
 
-  const saveSession = async (index, attempts, score, submitted = false) => {
+  const saveSession = async (index, attempts, score, submitted = false, overrideQuestionsLen = null) => {
     try {
-      const res = await API.post(`exams/session/${selectedYear}/`, {
+      const apiYear = selectedYear === 'MIX' ? 9999 : selectedYear;
+      const res = await API.post(`exams/session/${apiYear}/`, {
         session_id: currentSessionId,
         current_index: index,
         quiz_attempts_json: attempts,
         quiz_score: score,
-        total_questions: questions.length,
+        total_questions: overrideQuestionsLen ?? questions.length,
         exam_submitted: submitted,
         quiz_mode: mode
       });
@@ -609,7 +644,23 @@ const Exams = () => {
   };
 
   const handleOptionSelect = async (questionId, option) => {
-    if (quizAttempts[questionId]) return; // déjà répondu
+    if (examSubmitted) return;
+
+    // In Mode Examen (QCU Système Canadien): NO immediate feedback, allow changing or clearing choice!
+    if (mode === 'Examen') {
+      const prevChoice = quizAttempts[questionId]?.choice;
+      const newAttempts = { ...quizAttempts };
+      if (prevChoice === option) {
+        // Clicking same option clears selection (Abstention = 0 pt)
+        delete newAttempts[questionId];
+      } else {
+        newAttempts[questionId] = { choice: option };
+      }
+      setQuizAttempts(newAttempts);
+      return;
+    }
+
+    if (quizAttempts[questionId]) return; // déjà répondu en mode Entraînement
 
     try {
       const res = await API.post(`questions/${questionId}/attempt/`, { chosen_option: option });
@@ -629,6 +680,13 @@ const Exams = () => {
     } catch (err) {
       console.error(err);
     }
+  };
+
+  const handleClearExamChoice = (questionId) => {
+    if (examSubmitted || mode !== 'Examen') return;
+    const newAttempts = { ...quizAttempts };
+    delete newAttempts[questionId];
+    setQuizAttempts(newAttempts);
   };
 
   const handlePause = async () => {
@@ -665,12 +723,63 @@ const Exams = () => {
 
   const handleJump = (newIdx) => {
     setCurrentIndex(newIdx);
-    saveSession(newIdx, quizAttempts, quizScore, examSubmitted);
+    if (mode !== 'Examen') {
+      saveSession(newIdx, quizAttempts, quizScore, examSubmitted);
+    }
   };
 
   const handleSubmitExam = async () => {
-    setExamSubmitted(true);
-    await saveSession(currentIndex, quizAttempts, quizScore, true);
+    if (mode === 'Examen') {
+      let correctCount = 0;
+      let wrongCount = 0;
+      const evaluatedAttempts = { ...quizAttempts };
+      const attemptPromises = [];
+
+      for (const q of questions) {
+        const att = evaluatedAttempts[q.id];
+        if (att && att.choice) {
+          const ok = isOptionMatch(q, att.choice);
+          evaluatedAttempts[q.id] = { ...att, is_correct: ok };
+          if (ok) correctCount++;
+          else wrongCount++;
+          attemptPromises.push(
+            API.post(`questions/${q.id}/attempt/`, { chosen_option: att.choice }).catch(() => null)
+          );
+        }
+      }
+
+      const canadianScore = correctCount - wrongCount;
+      setQuizAttempts(evaluatedAttempts);
+      setQuizScore(canadianScore);
+      setExamSubmitted(true);
+      Promise.allSettled(attemptPromises);
+      await saveSession(currentIndex, evaluatedAttempts, canadianScore, true);
+    } else {
+      setExamSubmitted(true);
+      await saveSession(currentIndex, quizAttempts, quizScore, true);
+    }
+  };
+
+  useEffect(() => {
+    if (!quizActive || mode !== 'Examen' || examSubmitted || timeLeftSeconds <= 0) return;
+    const interval = setInterval(() => {
+      setTimeLeftSeconds(prev => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          handleSubmitExam();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [quizActive, mode, examSubmitted, timeLeftSeconds]);
+
+  const formatTimer = (secs) => {
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
   const openQuestionAiChat = (q, attempt) => {
@@ -939,16 +1048,32 @@ const Exams = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setMode('Examen')}
+                      onClick={() => { setMode('Examen'); setSelectedYear('MIX'); }}
                       className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ${mode === 'Examen'
                         ? 'bg-[#03594e] text-white shadow-md'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                     >
-                      ⏱️ Examen Blanc
+                      ⏱️ Examen Blanc (Système Canadien)
                     </button>
                   </div>
                 </div>
+
+                {/* Système Canadien Info Banner when Examen Blanc is active */}
+                {mode === 'Examen' && (
+                  <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/60 dark:border-amber-700/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-200">
+                      <span>🍁</span>
+                      <span>Conditions réelles QCU • Système Canadien :</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">+1 pt Bonne</span>
+                      <span className="px-2 py-0.5 rounded-md bg-red-500/15 text-red-700 dark:text-red-300">-1 pt Mauvaise</span>
+                      <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">0 pt Abstention</span>
+                      <span className="text-amber-800 dark:text-amber-300">• Correction uniquement à la fin</span>
+                    </div>
+                  </div>
+                )}
 
                 {/* Section 1: Type d'Épreuve (Grid of Interactive Cards) */}
                 <div className="space-y-3">
@@ -1027,7 +1152,47 @@ const Exams = () => {
                     <span className="text-[11px] text-slate-400 font-medium">Sujets réels vérifiés</span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-2">
+                    {/* Special MIX (Mélange toutes années) Card */}
+                    <div className="flex flex-col gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedYear('MIX')}
+                        className={`w-full py-3 px-2 rounded-2xl text-xs font-extrabold transition-all border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${selectedYear === 'MIX'
+                          ? 'bg-[#03594e] border-[#03594e] text-[#ffffff] shadow-md scale-[1.02]'
+                          : 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300/70 dark:border-amber-700/50 text-amber-900 dark:text-amber-200 hover:border-amber-400'
+                          }`}
+                      >
+                        <span className={selectedYear === 'MIX' ? 'text-[#F8C62F] text-[10px]' : 'text-amber-600 dark:text-amber-400 text-[10px]'}>Aléatoire</span>
+                        <span className="text-sm font-black">🎲 Mélange</span>
+                      </button>
+
+                      {selectedDomainFilter === 'SCIENCES_EDU' && selectedYear === 'MIX' && (
+                        <div className="flex items-center gap-1 p-0.5 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLangFilter('ar')}
+                            className={`flex-1 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${selectedLangFilter !== 'fr'
+                              ? 'bg-[#03594e] text-white shadow-sm'
+                              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white'
+                              }`}
+                          >
+                            عربية
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLangFilter('fr')}
+                            className={`flex-1 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${selectedLangFilter === 'fr'
+                              ? 'bg-[#03594e] text-white shadow-sm'
+                              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white'
+                              }`}
+                          >
+                            Français
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
                     {activeYears.map(y => {
                       const isSelected = selectedYear === y;
                       return (
@@ -1080,9 +1245,13 @@ const Exams = () => {
                   <div className="text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-[#03594e] dark:bg-[#F8C62F] animate-pulse" />
                     <span>
-                      Concours <strong className="text-slate-900 dark:text-white">{selectedYear}</strong> • Épreuve : <strong className="text-slate-900 dark:text-white">
+                      {selectedYear === 'MIX' ? (
+                        <>Sujet <strong className="text-slate-900 dark:text-white">Mélange Complet ({selectedDomainFilter === 'SPECIALITE' ? '80 QCU' : '60 QCU'})</strong></>
+                      ) : (
+                        <>Concours <strong className="text-slate-900 dark:text-white">{selectedYear}</strong></>
+                      )} • Épreuve : <strong className="text-slate-900 dark:text-white">
                         {selectedDomainFilter === 'SPECIALITE' ? 'Spécialité Info' : selectedDomainFilter === 'DIDACTIQUE' ? 'Didactique Info' : 'علوم التربية'}
-                      </strong> • Mode <strong className="text-slate-900 dark:text-white">{mode}</strong>
+                      </strong> • Mode <strong className="text-slate-900 dark:text-white">{mode === 'Examen' ? 'Examen Blanc (Canadien)' : mode}</strong>
                     </span>
                   </div>
 
@@ -1093,7 +1262,7 @@ const Exams = () => {
                   >
                     {loading ? "Chargement du sujet..." : (
                       <>
-                        <Play className="w-4 h-4 text-[#03594e] fill-[#03594e]" /> Lancer le Concours {selectedYear}
+                        <Play className="w-4 h-4 text-[#03594e] fill-[#03594e]" /> {mode === 'Examen' ? (selectedYear === 'MIX' ? "Lancer l'Examen Blanc (Mélange)" : `Lancer l'Examen Blanc ${selectedYear}`) : `Lancer le Concours ${selectedYear === 'MIX' ? 'Mélange' : selectedYear}`}
                       </>
                     )}
                   </button>
@@ -1259,21 +1428,56 @@ const Exams = () => {
       {/* Top Controls Header */}
       <div className="glass-card p-4 sm:p-6 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4">
         <div>
-          <span className="text-[10px] sm:text-xs font-bold text-[#03594e] dark:text-[#F8C62F] uppercase tracking-wider">Concours {selectedYear} • Mode {mode}</span>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mt-0.5">Question {currentIndex + 1} / {questions.length}</h2>
+          <span className="text-[10px] sm:text-xs font-bold text-[#03594e] dark:text-[#F8C62F] uppercase tracking-wider">
+            {selectedYear === 'MIX' ? 'Examen Blanc (Mélange)' : `Concours ${selectedYear}`} • {mode === 'Examen' ? 'Système Canadien (QCU)' : `Mode ${mode}`}
+          </span>
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+            Question {currentIndex + 1} / {questions.length}
+            {mode === 'Examen' && !examSubmitted && (
+              <span className="ml-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+                ({Object.keys(quizAttempts).length} répondues)
+              </span>
+            )}
+          </h2>
         </div>
 
         <div className="flex items-center gap-2 w-full md:w-auto flex-wrap">
+          {/* Countdown Timer in Mode Examen */}
+          {mode === 'Examen' && !examSubmitted && (
+            <div className={`px-3.5 py-1.5 rounded-xl border font-black text-xs flex items-center gap-1.5 ${
+              timeLeftSeconds <= 300
+                ? 'bg-red-500/15 border-red-500/40 text-red-600 dark:text-red-400 animate-pulse'
+                : 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-300'
+            }`}>
+              ⏱️ {formatTimer(timeLeftSeconds)}
+            </div>
+          )}
+
           {/* Direct Jumper */}
           <select
             value={currentIndex}
             onChange={(e) => handleJump(Number(e.target.value))}
             className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-[11px] font-medium focus:outline-none"
           >
-            {questions.map((q, idx) => (
-              <option key={idx} value={idx}>Aller à Q{idx + 1}: {q.question_number || ''}</option>
-            ))}
+            {questions.map((q, idx) => {
+              const att = quizAttempts[q.id];
+              const tag = mode === 'Examen' && !examSubmitted
+                ? (att?.choice ? ` [${att.choice}]` : ' [Vide]')
+                : '';
+              return (
+                <option key={idx} value={idx}>Q{idx + 1}{q.question_number ? ` (${q.question_number})` : ''}{tag}</option>
+              );
+            })}
           </select>
+
+          {mode === 'Examen' && !examSubmitted && (
+            <button
+              onClick={handleSubmitExam}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] shadow-sm cursor-pointer"
+            >
+              <Trophy className="w-3.5 h-3.5 text-[#F8C62F]" /> Terminer
+            </button>
+          )}
 
           {/* MANUAL SAVE BUTTON */}
           <button
@@ -1537,14 +1741,21 @@ const Exams = () => {
                     const isThisOptionCorrect = validCorrectKeys.includes(optKey) || isDuplicateOfCorrect;
                     const isFullWidth = optKey === 'E' && availableKeys.length % 2 !== 0;
 
+                    const isExamLive = mode === 'Examen' && !examSubmitted;
+                    const showCorrection = (currentAttempt && mode === 'Entraînement') || examSubmitted;
+
                     let btnStyle = 'bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200';
-                    if (isChosen) {
-                      if (currentAttempt.is_correct || isThisOptionCorrect) {
+                    if (isExamLive) {
+                      if (isChosen) {
+                        btnStyle = 'bg-[#03594e]/15 border-2 border-[#03594e] text-[#03594e] dark:text-[#F8C62F] font-bold ring-2 ring-[#03594e]/20';
+                      }
+                    } else if (isChosen) {
+                      if (currentAttempt?.is_correct || isThisOptionCorrect) {
                         btnStyle = 'bg-emerald-500/20 border-emerald-500 text-emerald-800 dark:text-emerald-300 font-bold';
                       } else {
                         btnStyle = 'bg-red-500/20 border-red-500 text-red-800 dark:text-red-300 font-bold';
                       }
-                    } else if (currentAttempt && mode === 'Entraînement' && isThisOptionCorrect) {
+                    } else if (showCorrection && isThisOptionCorrect) {
                       btnStyle = 'border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-semibold';
                     }
 
@@ -1552,7 +1763,7 @@ const Exams = () => {
                       <button
                         key={optKey}
                         onClick={() => handleOptionSelect(currentQ.id, optKey)}
-                        disabled={Boolean(currentAttempt)}
+                        disabled={isExamLive ? false : Boolean(currentAttempt) || examSubmitted}
                         className={`p-3 sm:p-4 rounded-xl border text-xs sm:text-sm font-medium transition-all cursor-pointer ${isArabicQuestion ? 'text-right' : 'text-left'} ${isFullWidth ? 'sm:col-span-2' : ''} ${btnStyle}`}
                       >
                         <strong className="text-[#03594e] dark:text-[#F8C62F] mx-1 inline-block" dir="ltr">{optKey})</strong> {optText}
@@ -1561,24 +1772,49 @@ const Exams = () => {
                   });
                 })()}
               </div>
+
+              {/* Clear choice button in Mode Examen (Strategic Abstention = 0 pt) */}
+              {mode === 'Examen' && !examSubmitted && currentAttempt?.choice && (
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleClearExamChoice(currentQ.id)}
+                    className="text-[11px] font-bold text-slate-500 hover:text-amber-600 dark:text-slate-400 dark:hover:text-amber-400 underline cursor-pointer"
+                  >
+                    Effacer ma réponse (Abstention = 0 pt)
+                  </button>
+                </div>
+              )}
             </>
           );
         })()}
 
-        {/* Correction Feedback (Mode Entraînement) */}
-        {currentAttempt && mode === 'Entraînement' && (
+        {/* Correction Feedback (Mode Entraînement OR after Mode Examen submission) */}
+        {((currentAttempt && mode === 'Entraînement') || examSubmitted) && (
           <div className="space-y-3 pt-3.5 border-t border-slate-200 dark:border-slate-800">
             {(() => {
               const correctRaw = currentAttempt?.details?.correct_option || currentQ.correct_option || '';
               const validCorrectKeys = correctRaw.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
               const labelCorrect = validCorrectKeys.length > 1 ? validCorrectKeys.join(' ou ') : (validCorrectKeys[0] || correctRaw);
+              const isBlank = !currentAttempt?.choice;
+              const isRight = Boolean(currentAttempt?.is_correct);
               return (
-                <div dir="auto" className={`p-3 sm:p-4 rounded-xl text-[11px] sm:text-xs space-y-2 bidi-plaintext ${currentAttempt.is_correct ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300'}`}>
+                <div dir="auto" className={`p-3 sm:p-4 rounded-xl text-[11px] sm:text-xs space-y-2 bidi-plaintext ${
+                  isBlank
+                    ? 'bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    : isRight
+                      ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300'
+                }`}>
                   <div className="font-bold text-xs sm:text-sm" dir="ltr">
-                    {currentAttempt.is_correct ? '✔️ Correct ! Bonne réponse.' : `❌ Incorrect. Bonne réponse : ${labelCorrect}`}
+                    {isBlank
+                      ? `⚪ Sans réponse (0 pt). Bonne réponse : ${labelCorrect}`
+                      : isRight
+                        ? '✔️ Correct ! (+1 pt)'
+                        : `❌ Incorrect${mode === 'Examen' ? ' (-1 pt)' : ''}. Bonne réponse : ${labelCorrect}`}
                   </div>
                   <div dir="auto" className="leading-relaxed bidi-plaintext">
-                    <MarkdownViewer content={currentAttempt.details?.explanation || currentQ.explanation || ''} />
+                    <MarkdownViewer content={currentAttempt?.details?.explanation || currentQ.explanation || ''} />
                   </div>
                 </div>
               );
@@ -1655,36 +1891,228 @@ const Exams = () => {
         )}
       </div>
 
-      {/* Exam Final Results Card */}
-      {examSubmitted && (
-        <div className="glass-card p-8 rounded-3xl border-emerald-500/40 text-center space-y-6">
-          <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40 flex items-center justify-center mx-auto text-2xl font-bold">
-            🏆
+      {/* Exam Final Results Card + Full Correction Review */}
+      {examSubmitted && (() => {
+        let correctCount = 0;
+        let wrongCount = 0;
+        let blankCount = 0;
+        for (const q of questions) {
+          const att = quizAttempts[q.id];
+          if (!att || !att.choice) {
+            blankCount++;
+          } else if (att.is_correct || isOptionMatch(q, att.choice)) {
+            correctCount++;
+          } else {
+            wrongCount++;
+          }
+        }
+        const netCanadian = correctCount - wrongCount;
+        const noteSur20 = questions.length > 0 ? Math.max(0, (netCanadian / questions.length) * 20).toFixed(2) : '0.00';
+
+        const filteredReview = questions.filter((q) => {
+          const att = quizAttempts[q.id];
+          const isBlank = !att || !att.choice;
+          const isRight = !isBlank && (att.is_correct || isOptionMatch(q, att.choice));
+          if (reviewFilter === 'wrong') return !isBlank && !isRight;
+          if (reviewFilter === 'correct') return isRight;
+          if (reviewFilter === 'blank') return isBlank;
+          return true;
+        });
+
+        return (
+          <div className="space-y-6">
+            <div className="glass-card p-6 sm:p-8 rounded-3xl border-emerald-500/40 text-center space-y-6">
+              <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40 flex items-center justify-center mx-auto text-2xl font-bold">
+                🏆
+              </div>
+              <div>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+                  {mode === 'Examen' ? 'Résultats (Système Canadien)' : "Résultats de l'Examen"}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {mode === 'Examen' ? 'Barème officiel : +1 pt bonne réponse • -1 pt mauvaise réponse • 0 pt abstention' : ''}
+                </p>
+              </div>
+
+              {mode === 'Examen' ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-center gap-6">
+                    <div>
+                      <div className="text-[11px] font-bold uppercase text-slate-400">Score Net</div>
+                      <div className={`text-4xl font-black ${netCanadian >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                        {netCanadian} <span className="text-lg text-slate-500 dark:text-slate-400 font-normal">/ {questions.length}</span>
+                      </div>
+                    </div>
+                    <div className="h-10 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block" />
+                    <div>
+                      <div className="text-[11px] font-bold uppercase text-slate-400">Note sur 20</div>
+                      <div className="text-4xl font-black text-[#03594e] dark:text-[#F8C62F]">
+                        {noteSur20} <span className="text-lg text-slate-500 dark:text-slate-400 font-normal">/ 20</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3 max-w-lg mx-auto">
+                    <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30">
+                      <div className="text-lg font-black text-emerald-700 dark:text-emerald-300">+{correctCount}</div>
+                      <div className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">Bonnes (+1 pt)</div>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-red-500/10 border border-red-500/30">
+                      <div className="text-lg font-black text-red-600 dark:text-red-400">-{wrongCount}</div>
+                      <div className="text-[10px] font-bold text-red-500">Mauvaises (-1 pt)</div>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <div className="text-lg font-black text-slate-700 dark:text-slate-300">{blankCount}</div>
+                      <div className="text-[10px] font-bold text-slate-500">Abstentions (0 pt)</div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="text-4xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                    {quizScore} <span className="text-lg text-slate-500 dark:text-slate-400 font-normal">/ {questions.length}</span>
+                  </div>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Taux de réussite : {roundPercentage(quizScore, questions.length)}%
+                  </p>
+                </>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={() => { setQuizActive(false); setActiveTab('saved'); fetchHistory(); }}
+                  className="px-6 py-3 rounded-xl bg-[#03594e] hover:bg-[#02473e] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-md"
+                >
+                  <History className="w-4 h-4 text-[#F8C62F]" /> Voir mes tests enregistrés
+                </button>
+                <button
+                  onClick={() => setQuizActive(false)}
+                  className="px-6 py-3 rounded-xl font-bold text-xs cursor-pointer"
+                  style={{ background: '#1e293b', color: '#ffffff' }}
+                >
+                  Fermer le test
+                </button>
+              </div>
+            </div>
+
+            {/* Full Correction & Explanations Section */}
+            <div className="glass-card p-5 sm:p-6 rounded-3xl space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                    📋 Correction Détaillée & Explications
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Analysez chaque question, votre réponse et l'explication officielle
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'all', label: `Toutes (${questions.length})` },
+                    { id: 'wrong', label: `Erreurs (${wrongCount})` },
+                    { id: 'correct', label: `Correctes (${correctCount})` },
+                    { id: 'blank', label: `Vides (${blankCount})` },
+                  ].map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setReviewFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer ${
+                        reviewFilter === tab.id
+                          ? 'bg-[#03594e] text-white shadow-xs'
+                          : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {filteredReview.map((q) => {
+                  const idxInExam = questions.findIndex(item => item.id === q.id);
+                  const att = quizAttempts[q.id];
+                  const isBlank = !att || !att.choice;
+                  const isRight = !isBlank && (att.is_correct || isOptionMatch(q, att.choice));
+                  const isAr = /[\u0600-\u06FF]/.test(q.question_text || '');
+                  const correctKey = (q.correct_option || '').trim();
+                  const correctOptText = q[`option_${correctKey.toLowerCase().charAt(0)}`] || '';
+                  const chosenOptText = att?.choice ? (q[`option_${att.choice.toLowerCase()}`] || (att.choice === 'E' ? (isAr ? 'لا شيء مما سبق' : 'Aucune des réponses ci-dessus') : '')) : '';
+
+                  return (
+                    <div
+                      key={q.id}
+                      dir={isAr ? 'rtl' : 'ltr'}
+                      className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${
+                        isBlank
+                          ? 'bg-slate-50/70 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800'
+                          : isRight
+                            ? 'bg-emerald-500/5 border-emerald-500/30'
+                            : 'bg-red-500/5 border-red-500/30'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2" dir="ltr">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-[#03594e] text-white text-[11px] font-black">
+                            Q{idxInExam + 1}
+                          </span>
+                          {q.exam_year && (
+                            <span className="px-2 py-0.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-bold">
+                              {q.exam_year} • {q.question_number}
+                            </span>
+                          )}
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-lg text-[11px] font-black ${
+                          isBlank
+                            ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            : isRight
+                              ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-red-500/20 text-red-700 dark:text-red-300'
+                        }`}>
+                          {isBlank ? '⚪ Abstention (0 pt)' : isRight ? '✔️ Correct (+1 pt)' : '❌ Incorrect (-1 pt)'}
+                        </span>
+                      </div>
+
+                      <div className={`text-xs sm:text-sm font-semibold text-slate-900 dark:text-white ${isAr ? 'text-right' : 'text-left'}`}>
+                        <MarkdownViewer content={(q.question_text || '').replace(/^\[Examen\s+\d+\s*-\s*Q\d+\]\s*/i, '')} />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                          <span className="font-bold text-slate-500 block text-[10px]">Votre réponse :</span>
+                          <span className={`font-extrabold ${isBlank ? 'text-slate-500' : isRight ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                            {isBlank ? 'Aucune (Abstention)' : `${att.choice}) ${chosenOptText}`}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                          <span className="font-bold text-emerald-700 dark:text-emerald-400 block text-[10px]">Réponse officielle :</span>
+                          <span className="font-extrabold text-emerald-800 dark:text-emerald-300">
+                            {correctKey}) {correctOptText}
+                          </span>
+                        </div>
+                      </div>
+
+                      {q.explanation && (
+                        <div dir="auto" className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 leading-relaxed bidi-plaintext">
+                          <MarkdownViewer content={q.explanation} />
+                        </div>
+                      )}
+
+                      {q.astuce && (
+                        <div dir="auto" className="p-2.5 rounded-xl bg-[#03594e]/10 border border-[#03594e]/25 text-[#03594e] dark:text-emerald-300 text-[11px] font-semibold bidi-plaintext">
+                          ⚡ <MarkdownViewer content={q.astuce} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-          <h2 className="text-3xl font-extrabold text-slate-900 dark:text-white">Résultats de l'Examen</h2>
-          <div className="text-4xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {quizScore} <span className="text-lg text-slate-500 dark:text-slate-400 font-normal">/ {questions.length}</span>
-          </div>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Taux de réussite : {roundPercentage(quizScore, questions.length)}%
-          </p>
-          <div className="flex items-center justify-center gap-3">
-            <button
-              onClick={() => { setQuizActive(false); setActiveTab('saved'); fetchHistory(); }}
-              className="px-6 py-3 rounded-xl bg-[#03594e] hover:bg-[#02473e] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-md"
-            >
-              <History className="w-4 h-4 text-[#F8C62F]" /> Voir mes tests enregistrés
-            </button>
-            <button
-              onClick={() => setQuizActive(false)}
-              className="px-6 py-3 rounded-xl font-bold text-xs cursor-pointer"
-              style={{ background: '#1e293b', color: '#ffffff' }}
-            >
-              Fermer le test
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
       {deleteConfirmId && (
         <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4">
           <div
