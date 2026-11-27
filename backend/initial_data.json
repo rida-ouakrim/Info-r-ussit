@@ -34253,8 +34253,8 @@
       "explanation": "Le connectivisme (Siemens et Downes) repose sur l'utilisation des réseaux et des nouvelles technologies pour l'apprentissage.",
       "astuce": "Connectivisme = Théorie de l'apprentissage à l'ère numérique.",
       "reference_text": null,
-      "domain": "SCIENCES_EDU",
-      "subdomain": "EDU_PSYCHO",
+      "domain": "DIDACTIQUE",
+      "subdomain": "DID_APPROCHES",
       "course": 26,
       "created_at": "2026-09-06T12:33:41.825Z"
     }
@@ -34276,8 +34276,8 @@
       "explanation": "Faire travailler individuellement les élèves au sein d'un groupe s'oppose aux principes de la coopération et détruit l'interdépendance positive et la dynamique de groupe.",
       "astuce": "💡 Travail individuel isolé en sous-groupe = Incompatible avec la dynamique de groupe.",
       "reference_text": null,
-      "domain": "SCIENCES_EDU",
-      "subdomain": "EDU_SOCIO",
+      "domain": "DIDACTIQUE",
+      "subdomain": "DID_APPROCHES",
       "course": 28,
       "created_at": "2026-09-06T12:33:41.837Z"
     }
@@ -34506,8 +34506,8 @@
       "explanation": "Le béhaviorisme (comportementalisme) se concentre exclusivement sur les comportements externes observables et mesurables découlant de conditionnements (stimulus-réponse).",
       "astuce": "Comportements externes observables = Béhaviorisme.",
       "reference_text": null,
-      "domain": "SCIENCES_EDU",
-      "subdomain": "EDU_PSYCHO",
+      "domain": "DIDACTIQUE",
+      "subdomain": "DID_APPROCHES",
       "course": 26,
       "created_at": "2026-09-06T12:46:48.566Z"
     }
@@ -34529,8 +34529,8 @@
       "explanation": "Selon Jean Piaget (constructivisme), l'apprentissage s'opère par l'adaptation cognitive qui combine l'assimilation et l'accommodation au sein des schèmes cognitifs de l'apprenant.",
       "astuce": "Triade du Constructivisme (Piaget) = Assimilation + Accommodation + Schèmes cognitifs.",
       "reference_text": null,
-      "domain": "SCIENCES_EDU",
-      "subdomain": "EDU_PSYCHO",
+      "domain": "DIDACTIQUE",
+      "subdomain": "DID_APPROCHES",
       "course": 26,
       "created_at": "2026-09-06T12:46:48.573Z"
     }
@@ -34552,8 +34552,8 @@
       "explanation": "Les notions fondamentales du béhaviorisme (Watson, Pavlov, Skinner) sont : Stimulus, Réponse, Renforcement (positif/négatif) et Extinction du comportement.",
       "astuce": "Mots-clés Béhaviorisme = Stimulus, Réponse, Renforcement, Extinction.",
       "reference_text": null,
-      "domain": "SCIENCES_EDU",
-      "subdomain": "EDU_PSYCHO",
+      "domain": "DIDACTIQUE",
+      "subdomain": "DID_APPROCHES",
       "course": 26,
       "created_at": "2026-09-06T12:46:48.579Z"
     }
